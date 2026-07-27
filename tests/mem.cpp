@@ -396,3 +396,304 @@ TEST_ALL(20_eval_exception_rollback_partial) {
     a.eval();
     jit_assert(all(eq(a, arange<UInt32>(2 * n) + 5)));
 }
+
+/// Helper for the tests below: read values through a table of page pointers
+template <typename Target, typename PtrArray, typename Index, typename Mask>
+static Target gather_ptr(const PtrArray &pointer, const Index &index,
+                         const Mask &mask) {
+    return Target::steal(jit_var_gather_ptr(Target::Type, pointer.index(),
+                                            index.index(), mask.index()));
+}
+
+TEST_ALL_FLOAT_AGNOSTIC(21_gather_ptr) {
+    using PtrArray = Array<void *>;
+
+    /* Two independently allocated pages read through a pointer table */
+    UInt32 p0 = arange<UInt32>(8) + UInt32(100);
+    UInt32 p1 = arange<UInt32>(8) + UInt32(200);
+    p0.eval(); p1.eval();
+
+    void *ptrs[2] = { (void *) p0.data(), (void *) p1.data() };
+    PtrArray table = PtrArray::steal(
+        jit_var_mem_copy(Backend, VarType::Pointer, ptrs, 2, 1));
+
+    UInt32 li     = arange<UInt32>(16);
+    UInt32 page   = li / UInt32(8);
+    UInt32 offset = li - page * UInt32(8);
+
+    PtrArray ptr = gather<PtrArray>(table, page);
+    UInt32 value = gather_ptr<UInt32>(ptr, offset, Mask(true));
+    UInt32 ref   = select(li < UInt32(8), li + UInt32(100), li + UInt32(192));
+    jit_assert(all(eq(value, ref)));
+}
+
+TEST_ALL_FLOAT_AGNOSTIC(22_gather_ptr_broadcast) {
+    using PtrArray = Array<void *>;
+
+    UInt32 p0 = arange<UInt32>(4) + UInt32(10);
+    UInt32 p1 = arange<UInt32>(4) + UInt32(20);
+    p0.eval(); p1.eval();
+
+    void *ptrs[2] = { (void *) p0.data(), (void *) p1.data() };
+    PtrArray table = PtrArray::steal(
+        jit_var_mem_copy(Backend, VarType::Pointer, ptrs, 2, 1));
+
+    /* Uniform pointer, lane-varying offsets */ {
+        PtrArray ptr = gather<PtrArray>(table, UInt32(1));
+        UInt32 value = gather_ptr<UInt32>(ptr, UInt32(3, 1, 0, 2), Mask(true));
+        jit_assert(all(eq(value, UInt32(23, 21, 20, 22))));
+    }
+
+    /* Lane-varying pointers, uniform offset */ {
+        PtrArray ptr = gather<PtrArray>(table, UInt32(0, 1, 0, 1));
+        UInt32 value = gather_ptr<UInt32>(ptr, UInt32(2), Mask(true));
+        jit_assert(all(eq(value, UInt32(12, 22, 12, 22))));
+    }
+
+    /* Lane-varying pointers and offsets */ {
+        PtrArray ptr = gather<PtrArray>(table, UInt32(1, 0, 1, 0));
+        UInt32 value = gather_ptr<UInt32>(ptr, UInt32(0, 1, 2, 3), Mask(true));
+        jit_assert(all(eq(value, UInt32(20, 11, 22, 13))));
+    }
+
+    /* Lane-varying mask */ {
+        PtrArray ptr = gather<PtrArray>(table, UInt32(0, 1, 0, 1));
+        Mask mask = Mask(true, false, true, false);
+        UInt32 value = gather_ptr<UInt32>(ptr, UInt32(0, 1, 2, 3), mask);
+        jit_assert(all(eq(value, UInt32(10, 0, 12, 0))));
+    }
+}
+
+TEST_ALL_FLOAT_AGNOSTIC(23_gather_ptr_masked_null) {
+    using PtrArray = Array<void *>;
+
+    UInt32 p0 = arange<UInt32>(8) + UInt32(100);
+    p0.eval();
+
+    /* The second table entry is a null pointer. It is only selected by lanes
+       that the mask disables. Those lanes must yield zero without ever
+       dereferencing the pointer. */
+    void *ptrs[2] = { (void *) p0.data(), nullptr };
+    PtrArray table = PtrArray::steal(
+        jit_var_mem_copy(Backend, VarType::Pointer, ptrs, 2, 1));
+
+    UInt32 li     = arange<UInt32>(16);
+    UInt32 page   = li / UInt32(8);
+    UInt32 offset = li - page * UInt32(8);
+    Mask   active = li < UInt32(8);
+
+    PtrArray ptr = gather<PtrArray>(table, page);
+    UInt32 value = gather_ptr<UInt32>(ptr, offset, active);
+    UInt32 ref   = select(active, li + UInt32(100), UInt32(0));
+    jit_assert(all(eq(value, ref)));
+
+    /* Fully masked-out reads are elided into a zero literal */
+    UInt32 elided = gather_ptr<UInt32>(ptr, offset, Mask(false));
+    jit_assert(jit_var_state(elided.index()) == VarState::Literal);
+    jit_assert(all(eq(elided, UInt32(0))));
+}
+
+TEST_ALL_FLOAT_AGNOSTIC(24_gather_ptr_types) {
+    using PtrArray = Array<void *>;
+
+    auto run = [](auto tag) {
+        using T = decltype(tag);
+        using TArr = Array<T>;
+
+        T h0[4], h1[4];
+        for (int i = 0; i < 4; ++i) {
+            h0[i] = T(i + 1);
+            h1[i] = T(i + 11);
+        }
+
+        TArr p0 = TArr::steal(
+            jit_var_mem_copy(Backend, TArr::Type, h0, 4, 1));
+        TArr p1 = TArr::steal(
+            jit_var_mem_copy(Backend, TArr::Type, h1, 4, 1));
+
+        void *ptrs[2] = { (void *) p0.data(), (void *) p1.data() };
+        PtrArray table = PtrArray::steal(
+            jit_var_mem_copy(Backend, VarType::Pointer, ptrs, 2, 1));
+
+        UInt32 li     = arange<UInt32>(8);
+        UInt32 page   = li / UInt32(4);
+        UInt32 offset = li - page * UInt32(4);
+
+        PtrArray ptr = gather<PtrArray>(table, page);
+        TArr value = gather_ptr<TArr>(ptr, offset, Mask(true));
+
+        for (uint32_t i = 0; i < 8; ++i)
+            jit_assert(value.read(i) == (i < 4 ? h0[i] : h1[i - 4]));
+    };
+
+    run((uint8_t) 0);
+    run((uint32_t) 0);
+    run((uint64_t) 0);
+    run(drjit::half(0.f));
+    run((float) 0);
+
+    JitBackend backend = Backend; // avoid constant-conditional warning
+    if (backend != JitBackend::Metal)
+        run((double) 0);
+
+    /* Boolean pages: gathers of this type receive backend-specific
+       treatment (e.g. the LLVM backend loads them as i8 and truncates) */ {
+        Mask p0 = eq(arange<UInt32>(4) & UInt32(1), UInt32(0));
+        Mask p1 = eq(arange<UInt32>(4) & UInt32(1), UInt32(1));
+        p0.eval(); p1.eval();
+
+        void *ptrs[2] = { (void *) p0.data(), (void *) p1.data() };
+        PtrArray table = PtrArray::steal(
+            jit_var_mem_copy(Backend, VarType::Pointer, ptrs, 2, 1));
+
+        PtrArray ptr = gather<PtrArray>(table, UInt32(0, 0, 1, 1, 0, 1, 0, 1));
+        UInt32 offset = UInt32(0, 1, 0, 1, 2, 2, 3, 3);
+        Mask value = gather_ptr<Mask>(ptr, offset, Mask(true));
+        Mask ref = Mask(true, false, false, true, true, false, false, true);
+        jit_assert(all(eq(value, ref)));
+
+        /* Masked lanes yield false */
+        Mask lane_mask = Mask(true, true, false, false, true, true, false, false);
+        Mask value2 = gather_ptr<Mask>(ptr, offset, lane_mask);
+        Mask ref2 = Mask(true, false, false, false, true, false, false, false);
+        jit_assert(all(eq(value2, ref2)));
+    }
+}
+
+TEST_ALL_FLOAT_AGNOSTIC(25_gather_ptr_failures) {
+    using PtrArray = Array<void *>;
+
+    UInt32 p0 = arange<UInt32>(4) + UInt32(1);
+    p0.eval();
+    void *ptrs[1] = { (void *) p0.data() };
+    PtrArray table = PtrArray::steal(
+        jit_var_mem_copy(Backend, VarType::Pointer, ptrs, 1, 1));
+    PtrArray ptr = gather<PtrArray>(table, UInt32(0, 0, 0, 0));
+    UInt32 offset = UInt32(0, 1, 2, 3);
+    Mask mask(true);
+
+    /* The pointer operand must have pointer type */
+    try {
+        jit_var_gather_ptr(VarType::UInt32, offset.index(), offset.index(),
+                           mask.index());
+        jit_fail("25_gather_ptr_failures(): expected a type error (pointer)!");
+    } catch (const std::exception &e) {
+        jit_assert(strstr(e.what(), "'pointer' argument") != nullptr);
+    }
+
+    /* The index operand must be an integer array */
+    try {
+        Float bad_index = arange<Float>(4);
+        jit_var_gather_ptr(VarType::UInt32, ptr.index(), bad_index.index(),
+                           mask.index());
+        jit_fail("25_gather_ptr_failures(): expected a type error (index)!");
+    } catch (const std::exception &e) {
+        jit_assert(strstr(e.what(), "'index' argument") != nullptr);
+    }
+
+    /* The mask operand must be a boolean array */
+    try {
+        jit_var_gather_ptr(VarType::UInt32, ptr.index(), offset.index(),
+                           offset.index());
+        jit_fail("25_gather_ptr_failures(): expected a type error (mask)!");
+    } catch (const std::exception &e) {
+        jit_assert(strstr(e.what(), "'mask' argument") != nullptr);
+    }
+
+    /* Uninitialized operands are rejected */
+    try {
+        jit_var_gather_ptr(VarType::UInt32, ptr.index(), offset.index(), 0);
+        jit_fail("25_gather_ptr_failures(): expected an error (mask)!");
+    } catch (const std::exception &e) {
+        jit_assert(strstr(e.what(), "uninitialized") != nullptr);
+    }
+
+    /* Incompatible operand sizes are rejected */
+    try {
+        UInt32 offset6 = arange<UInt32>(6);
+        jit_var_gather_ptr(VarType::UInt32, ptr.index(), offset6.index(),
+                           mask.index());
+        jit_fail("25_gather_ptr_failures(): expected a size error!");
+    } catch (const std::exception &e) {
+        jit_assert(strstr(e.what(), "incompatible sizes") != nullptr);
+    }
+
+    /* Non-concrete value types are rejected */
+    for (VarType vt : { VarType::Void, VarType::BaseInt, VarType::BaseFloat,
+                        VarType::Count }) {
+        try {
+            jit_var_gather_ptr(vt, ptr.index(), offset.index(), mask.index());
+            jit_fail("25_gather_ptr_failures(): expected a type error "
+                     "(value_type)!");
+        } catch (const std::exception &e) {
+            jit_assert(strstr(e.what(), "concrete") != nullptr);
+        }
+    }
+}
+
+TEST_ALL_FLOAT_AGNOSTIC(26_gather_ptr_single_entry_table) {
+    using PtrArray = Array<void *>;
+
+    /* A pointer table with a single entry takes special code paths, because
+       ordinary gathers from a size-1 source are elided (broadcast) rather
+       than compiled into memory reads. */
+    UInt32 p0 = arange<UInt32>(8) + UInt32(100);
+    p0.eval();
+    void *ptrs[1] = { (void *) p0.data() };
+    PtrArray table = PtrArray::steal(
+        jit_var_mem_copy(Backend, VarType::Pointer, ptrs, 1, 1));
+
+    /* Lane-varying table index (scalar-source gather elision) */ {
+        PtrArray ptr = gather<PtrArray>(table, UInt32(0, 0, 0, 0));
+        UInt32 value = gather_ptr<UInt32>(ptr, UInt32(1, 3, 5, 7), Mask(true));
+        jit_assert(all(eq(value, UInt32(101, 103, 105, 107))));
+    }
+
+    /* Uniform table index (size-1 pointer broadcast) */ {
+        PtrArray ptr = gather<PtrArray>(table, UInt32(0));
+        UInt32 value = gather_ptr<UInt32>(ptr, UInt32(0, 2, 4, 6), Mask(true));
+        jit_assert(all(eq(value, UInt32(100, 102, 104, 106))));
+    }
+
+    /* Lane-varying mask on a uniform pointer */ {
+        PtrArray ptr = gather<PtrArray>(table, UInt32(0));
+        Mask mask = Mask(true, false, true, false);
+        UInt32 value = gather_ptr<UInt32>(ptr, UInt32(0, 1, 2, 3), mask);
+        jit_assert(all(eq(value, UInt32(100, 0, 102, 0))));
+    }
+}
+
+TEST_ALL_FLOAT_AGNOSTIC(27_gather_ptr_of_ptr) {
+    using PtrArray = Array<void *>;
+
+    /* Pointer-valued gathers enable multi-level indirection. Here, a
+       first-level table stores the address of a second-level pointer table,
+       whose entries in turn reference the data pages:
+
+           table_a[0] -> table_b
+           table_b[page] -> data page
+           page[offset] -> value                                        */
+
+    UInt32 d0 = arange<UInt32>(4) + UInt32(10);
+    UInt32 d1 = arange<UInt32>(4) + UInt32(20);
+    d0.eval(); d1.eval();
+
+    void *ptrs_b[2] = { (void *) d0.data(), (void *) d1.data() };
+    PtrArray table_b = PtrArray::steal(
+        jit_var_mem_copy(Backend, VarType::Pointer, ptrs_b, 2, 1));
+
+    void *ptrs_a[1] = { (void *) table_b.data() };
+    PtrArray table_a = PtrArray::steal(
+        jit_var_mem_copy(Backend, VarType::Pointer, ptrs_a, 1, 1));
+
+    UInt32 li     = arange<UInt32>(8);
+    UInt32 page   = li / UInt32(4);
+    UInt32 offset = li - page * UInt32(4);
+
+    PtrArray ptr_b    = gather<PtrArray>(table_a, UInt32(0));
+    PtrArray ptr_page = gather_ptr<PtrArray>(ptr_b, page, Mask(true));
+    UInt32 value      = gather_ptr<UInt32>(ptr_page, offset, Mask(true));
+
+    UInt32 ref = select(li < UInt32(4), li + UInt32(10), li + UInt32(16));
+    jit_assert(all(eq(value, ref)));
+}
