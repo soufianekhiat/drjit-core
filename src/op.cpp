@@ -2085,7 +2085,15 @@ uint32_t jitc_var_gather(uint32_t src_, uint32_t index, uint32_t mask) {
     /// copying from an offset within the evaluated variable. Operations in
     /// \c RecordThreadState can only record if pointers are allocated with
     /// \c jitc_malloc.
+    ///
+    /// It is also skipped for pointer-typed sources: a gathered pointer
+    /// value carries provenance, and downstream operations (e.g.
+    /// jit_var_gather_ptr()) may rely on the source array (and whatever its
+    /// lifetime retains, such as the storage referenced by a pointer table)
+    /// staying alive through the gather's dependency chain. The memcpy
+    /// elision would sever that chain.
     if (!result && var_info.size == 1 && var_info.literal &&
+        (VarType) src_info.type != VarType::Pointer &&
         !(jitc_flags() & (uint32_t) JitFlag::FreezingScope)) {
         size_t size = type_size[(int) src_info.type];
         size_t pos = (size_t) jitc_var(index)->literal;
