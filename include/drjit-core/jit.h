@@ -906,6 +906,33 @@ extern JIT_EXPORT uint32_t jit_var_gather(uint32_t source, uint32_t index,
                                           uint32_t mask);
 
 /**
+ * \brief Gather a value through a JIT-computed pointer
+ *
+ * This operation creates a variable representing the masked indirect read
+ * <tt>mask ? ((ValueType *) pointer)[index] : 0</tt>.
+ *
+ * In contrast to \ref jit_var_gather(), which reads from the storage
+ * underlying an existing variable, this function reads through a pointer (or
+ * an array of per-lane pointers) supplied by the caller. A typical use case
+ * is a two-level indirection, where a first gather fetches a pointer from a
+ * table, and this operation then dereferences it (e.g. paged array storage).
+ *
+ * The variable \c pointer must have type \ref VarType::Pointer and may be
+ * uniform or lane-varying. The variable \c index must be an integer array (it
+ * is internally converted to unsigned 32-bit form), and \c mask must be a
+ * boolean array. The usual broadcasting rules apply to all three operands.
+ *
+ * Dr.Jit cannot perform bounds or lifetime checks for such indirect reads.
+ * The caller must guarantee that the memory referenced by every active lane
+ * remains valid while the operation may execute. Lanes that are disabled by
+ * \c mask never dereference their pointer and yield zero.
+ */
+extern JIT_EXPORT uint32_t jit_var_gather_ptr(JIT_ENUM VarType value_type,
+                                              uint32_t pointer,
+                                              uint32_t index,
+                                              uint32_t mask);
+
+/**
  * \brief Build a getter as a gather from the kernel's call data buffer.
  *
  * This function generates IR that conceptually evaluates the expression

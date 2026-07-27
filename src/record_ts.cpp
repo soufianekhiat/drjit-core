@@ -708,14 +708,13 @@ void RecordThreadState::record_launch(
             input_size = std::max(input_size, (size_t) v->size);
         }
 
-        // In case the variable is a pointer, we follow the pointer to the
-        // source and record the source size.
+        // In case the variable is a literal pointer, we follow the pointer
+        // to the source and record the source size. Evaluated pointer
+        // arrays (e.g. page tables read via jit_var_gather_ptr()) are
+        // ordinary buffer inputs and take the generic path instead.
         // NOTE: this means that `v` is now the source variable
         ResourceKind resource_kind = ResourceKind::Buffer;
-        if ((VarType) v->type == VarType::Pointer) {
-            jitc_assert(v->is_literal(),
-                        "record(): Recording non-literal pointers are "
-                        "not yet supported!");
+        if ((VarType) v->type == VarType::Pointer && v->is_literal()) {
             jitc_assert(param_type != ParamType::Output,
                         "record(): A pointer, pointing to a kernel "
                         "ouptut is not yet supported!");
@@ -827,7 +826,7 @@ void RecordThreadState::record_launch(
             uint32_t index = kernel_param_ids.at(i);
             Variable *v    = jitc_var(index);
 
-            if ((VarType) v->type == VarType::Pointer) {
+            if ((VarType) v->type == VarType::Pointer && v->is_literal()) {
 
                 // Follow pointer
                 index              = v->dep[3];

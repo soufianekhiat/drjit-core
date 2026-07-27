@@ -18,6 +18,10 @@ extern uint32_t jitc_var_op(JitOp ot, const uint32_t *dep);
 extern uint32_t jitc_var_gather(uint32_t source, uint32_t index,
                                 uint32_t mask);
 
+/// Create a variable that reads through a caller-provided pointer variable
+extern uint32_t jitc_var_gather_ptr(VarType value_type, uint32_t pointer,
+                                    uint32_t index, uint32_t mask);
+
 /// Gather a contiguous vector of values
 extern void jitc_var_gather_packet(size_t n, uint32_t source, uint32_t index,
                               uint32_t mask, uint32_t *out);

@@ -83,6 +83,13 @@ template <typename T> struct var_type<T, enable_if_t<std::is_pointer_v<T>>> {
     static constexpr VarType value = VarType::UInt32;
 };
 
+/* Class pointers above are represented via 32-bit registry IDs. In contrast,
+   'void *' denotes an actual machine pointer (e.g. an entry of a pointer
+   table read via jit_var_gather_ptr()). */
+template <> struct var_type<void *> {
+    static constexpr VarType value = VarType::Pointer;
+};
+
 template <> struct var_type<float> {
     static constexpr VarType value = VarType::Float32;
 };

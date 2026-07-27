@@ -822,6 +822,12 @@ uint32_t jit_var_gather(uint32_t source, uint32_t index, uint32_t mask) {
     return jitc_var_gather(source, index, mask);
 }
 
+uint32_t jit_var_gather_ptr(VarType value_type, uint32_t pointer,
+                            uint32_t index, uint32_t mask) {
+    lock_guard guard(state.lock);
+    return jitc_var_gather_ptr(value_type, pointer, index, mask);
+}
+
 uint32_t jit_var_call_getter(VarType type, uint32_t count,
                              const uint32_t *values, uint32_t index,
                              uint32_t mask) {

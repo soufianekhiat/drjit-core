@@ -2133,6 +2133,80 @@ uint32_t jitc_var_gather(uint32_t src_, uint32_t index, uint32_t mask) {
     return result;
 }
 
+uint32_t jitc_var_gather_ptr(VarType value_type, uint32_t pointer,
+                             uint32_t index, uint32_t mask) {
+    if (index == 0)
+        return 0;
+    else if (pointer == 0)
+        jitc_raise("jit_var_gather_ptr(): pointer is uninitialized!");
+    else if (mask == 0)
+        jitc_raise("jit_var_gather_ptr(): mask is uninitialized!");
+
+    auto [var_info, ptr_v, index_v, mask_v] =
+        jitc_var_check("jit_var_gather_ptr", pointer, index, mask);
+
+    /* The value type must describe a concrete in-memory format. Note that
+       VarType::Pointer is deliberately allowed to support deeper levels of
+       indirection. */
+    if (unlikely(value_type == VarType::Void ||
+                 value_type == VarType::BaseInt ||
+                 value_type == VarType::BaseFloat ||
+                 (uint32_t) value_type >= (uint32_t) VarType::Count))
+        jitc_raise("jit_var_gather_ptr(): 'value_type' must be a concrete "
+                   "variable type (got type ID %u)!", (uint32_t) value_type);
+
+    if (unlikely((VarType) ptr_v->type != VarType::Pointer))
+        jitc_raise("jit_var_gather_ptr(): operand r%u has type %s, but the "
+                   "'pointer' argument must have type %s!",
+                   pointer, type_name[ptr_v->type],
+                   type_name[(int) VarType::Pointer]);
+
+    if (unlikely(!jitc_is_int(index_v)))
+        jitc_raise("jit_var_gather_ptr(): operand r%u has type %s, but the "
+                   "'index' argument must be an integer array!",
+                   index, type_name[index_v->type]);
+
+    if (unlikely(!jitc_is_bool(mask_v)))
+        jitc_raise("jit_var_gather_ptr(): operand r%u has type %s, but the "
+                   "'mask' argument must be a boolean array!",
+                   mask, type_name[mask_v->type]);
+
+    if (var_info.symbolic &&
+        !(jitc_flags() & (uint32_t) JitFlag::SymbolicScope))
+        jitc_raise(
+            "jit_var_gather_ptr(): input arrays are symbolic, but the "
+            "operation was issued outside of a symbolic recording session.");
+
+    // Elide the operation when the mask is always false
+    if (mask_v->is_literal() && mask_v->literal == 0) {
+        var_info.type = value_type;
+        uint32_t result = jitc_make_zero(var_info);
+        jitc_log(Debug,
+                 "jit_var_gather_ptr(): %s r%u[%u] = r%u[r%u] (mask=r%u) "
+                 "[elided, always masked]",
+                 type_name[(int) value_type], result, var_info.size, pointer,
+                 index, mask);
+        return result;
+    }
+
+    Ref index_2 = steal(jitc_var_cast(index, VarType::UInt32, 0));
+    Ref mask_2  = steal(jitc_var_mask_apply(mask, var_info.size));
+
+    var_info.size = std::max(var_info.size, jitc_var(mask_2)->size);
+
+    uint32_t result = jitc_var_new_node_3(
+        var_info.backend, VarKind::Gather, value_type, var_info.size,
+        var_info.symbolic, pointer, jitc_var(pointer), index_2,
+        jitc_var(index_2), mask_2, jitc_var(mask_2));
+
+    jitc_log(Debug,
+             "jit_var_gather_ptr(): %s r%u[%u] = r%u[r%u] (mask=r%u)",
+             type_name[(int) value_type], result, var_info.size, pointer,
+             index, (uint32_t) mask_2);
+
+    return result;
+}
+
 void jitc_var_gather_packet(size_t n, uint32_t src_, uint32_t index, uint32_t mask, uint32_t *out) {
     if (index == 0) {
         for (size_t i = 0; i < n; ++i)

@@ -113,8 +113,13 @@ void jitc_llvm_assemble(ThreadState *ts, ScheduledGroup group) {
         }
 
         /// Determine source/destination address of input/output parameters
-        if (ptype == ParamType::Input && size == 1 && vt == VarType::Pointer) {
-            // Case 1: load a pointer address from the parameter array
+        if (ptype == ParamType::Input && size == 1 && vt == VarType::Pointer &&
+            v->is_literal()) {
+            // Case 1: load a pointer address from the parameter array. This
+            // only applies to pointer literals (e.g. created via
+            // jit_var_pointer()), whose parameter slot directly stores the
+            // pointer value. Evaluated pointer arrays instead pass the
+            // address of their storage and use the generic path below.
             fmt("    $v_p1 = getelementptr inbounds ptr, ptr %params, i32 $o\n"
                 "    $v = load ptr, ptr $v_p1, align 8, !alias.scope !2, !noalias !2, !invariant.load !4\n",
                 v, v, v, v);
@@ -975,13 +980,33 @@ static void jitc_llvm_render(Variable *v) {
                 if (is_bool) // Temporary change
                     v->type = (uint32_t) VarType::UInt8;
 
+                /* The pointer operand is rendered as a pointer-typed register
+                   when it is a pointer literal ('ptr' at the top level,
+                   '<W x ptr>' when captured inside a callable). Other pointer
+                   variables (e.g. a lane-varying pointer produced by
+                   jit_var_gather_ptr()) hold their addresses in i64 registers
+                   and require a conversion. */
+                bool ptr_reg = a0->is_literal() ||
+                               (callable_depth > 0 && a0->is_evaluated());
+
                 fmt_intrinsic(
                     "declare $T @llvm.masked.gather.v$w$h(<$w x ptr>, i32, $T, $T)",
                     v, v, a2, v);
 
-                fmt("    $v_1 = getelementptr inbounds $t, $<ptr$> $v, $V\n"
-                     "    $v$s = call $T @llvm.masked.gather.v$w$h(<$w x ptr> $v_1, i32 $a, $V, $T $z), !alias.scope !2, !noalias !2\n",
-                     v, v, a0, a1,
+                if (ptr_reg)
+                    fmt("    $v_1 = getelementptr inbounds $t, $<ptr$> $v, $V\n",
+                        v, v, a0, a1);
+                else
+                    /* Note the absence of 'inbounds': the pointers are
+                       caller-provided, may be null in masked-out lanes, and
+                       Dr.Jit knows nothing about the underlying allocations,
+                       so no in-bounds guarantee can be made here. */
+                    fmt("    $v_0 = inttoptr $V to <$w x ptr>\n"
+                        "    $v_1 = getelementptr $t, <$w x ptr> $v_0, $V\n",
+                        v, a0,
+                        v, v, v, a1);
+
+                fmt("    $v$s = call $T @llvm.masked.gather.v$w$h(<$w x ptr> $v_1, i32 $a, $V, $T $z), !alias.scope !2, !noalias !2\n",
                      v, is_bool ? "_2" : "", v, v, v, v, a2, v);
 
                 if (is_bool) { // Restore
