@@ -49,6 +49,11 @@ struct Kernel {
 #endif
         } llvm;
 
+#if defined(DRJIT_ENABLE_HALIDE)
+        struct {
+        } halide;
+#endif
+
 #if defined(DRJIT_ENABLE_OPTIX)
         struct {
             OptixModule mod;

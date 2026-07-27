@@ -127,6 +127,9 @@ void jitc_init(uint32_t backends) {
     if ((backends & (uint32_t) JitBackend::CUDA) && jitc_cuda_init())
         state.backends |= (uint32_t) JitBackend::CUDA;
 
+    if ((backends & (uint32_t) JitBackend::Halide) && jitc_halide_init())
+        state.backends |= (uint32_t) JitBackend::Halide;
+
     state.variable_counter = 0;
     state.kernel_hard_misses = state.kernel_soft_misses = 0;
     state.kernel_hits = state.kernel_launches = 0;

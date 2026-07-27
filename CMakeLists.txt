@@ -16,6 +16,7 @@ project(drjit-core
 
 option(DRJIT_DYNAMIC_LLVM "Resolve LLVM dynamically at run time?" ON)
 option(DRJIT_CORE_ENABLE_TESTS "Build Dr.Jit-Core test suite?" OFF)
+option(DRJIT_ENABLE_HALIDE "Build Dr.Jit-Core with Halide?" OFF)
 
 if (NOT APPLE)
   option(DRJIT_DYNAMIC_CUDA "Resolve CUDA dynamically at run time?" ON)
@@ -62,6 +63,12 @@ if (NOT APPLE)
     message(STATUS "Dr.Jit-Core: OptiX support disabled.")
   endif()
 
+  if (DRJIT_ENABLE_HALIDE)
+    message(STATUS "Dr.Jit-Core: Halide support enabled.")
+  else()
+    message(STATUS "Dr.Jit-Core: Halide support disabled.")
+  endif()
+
   if (DRJIT_ENABLE_OPTIX_DEBUG_VALIDATION)
     message(STATUS "Dr.Jit-Core: OptiX debug and validation flags enabled.")
   else()
@@ -86,6 +93,25 @@ if (DRJIT_ENABLE_OPTIX)
     src/optix_api.h
     src/optix_api.cpp
     src/optix_core.cpp)
+endif()
+
+if (DRJIT_ENABLE_HALIDE)
+  set(DRJIT_HALIDE_FILES
+      # Halide backend
+      src/halide_base.h
+      src/halide_api.h
+      src/halide_api.cpp
+      src/halide_core.cpp
+      src/halide_eval.h
+      src/halide_eval.cpp
+      src/halide_ts.h
+      src/halide_ts.cpp
+      src/halide_scatter.h
+      src/halide_scatter.cpp
+      src/halide_packet.h
+      src/halide_packet.cpp
+      src/halide_array.h
+      src/halide_array.cpp)
 endif()
 
 add_library(
@@ -128,6 +154,9 @@ add_library(
 
   # OptiX backend
   ${DRJIT_OPTIX_FILES}
+
+  # Halide backend
+  ${DRJIT_HALIDE_FILES}
 
   # LLVM backend
   src/llvm_api.h
@@ -221,6 +250,14 @@ else()
   target_include_directories(drjit-core PRIVATE ${LLVM_INCLUDE_DIRS})
   target_link_directories(drjit-core PRIVATE ${LLVM_LIB_DIRS})
   llvm_config(drjit-core USE_SHARED core support executionengine orcjit analysis native target mcdisassembler irreader scalaropts mcjit)
+endif()
+
+if (DRJIT_ENABLE_HALIDE)
+  target_compile_definitions(drjit-core PRIVATE -DDRJIT_ENABLE_HALIDE=1)
+  find_package(Halide REQUIRED)
+  if (WIN32)
+    target_link_libraries(drjit-core PRIVATE Halide::Halide)
+  endif()
 endif()
 
 if (DRJIT_ENABLE_OPTIX)

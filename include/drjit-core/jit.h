@@ -55,13 +55,17 @@ enum class JitBackend : uint32_t {
     CUDA = (1 << 0),
 
     /// LLVM backend targeting the CPU (generates LLVM IR)
-    LLVM = (1 << 1)
+    LLVM = (1 << 1),
+
+    /// Halide backend targeting the GPU/CPU
+    Halide = (1 << 2)
 };
 #else
 enum JitBackend {
     JitBackendNone = 0,
     JitBackendCUDA = (1 << 0),
-    JitBackendLLVM = (1 << 1)
+    JitBackendLLVM = (1 << 1),
+    JitBackendHalide = (1 << 2)
 };
 #endif
 

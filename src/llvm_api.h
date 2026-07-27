@@ -1,5 +1,5 @@
 /*
-    src/cuda_api.h -- Low-level interface to the LLVM C API
+    src/llvm_api.h -- Low-level interface to the LLVM C API
 
     Copyright (c) 2022 Wenzel Jakob <wenzel.jakob@epfl.ch>
 
