@@ -1068,9 +1068,20 @@ void jitc_var_call_analyze(CallData *call, uint32_t inst_id, uint32_t index) {
             for (uint32_t i = 0; i < td->n_values; ++i)
                 jitc_var_call_analyze(call, inst_id, td->values[i]);
         }
-    } else if (v->is_evaluated() || (VarType) v->type == VarType::Pointer) {
-        // Real data slot. Append it to the current instance's run in ``slots``; the
-        // byte offset is assigned later by the layout pass in jitc_var_call().
+    } else if (v->is_evaluated() ||
+               ((VarType) v->type == VarType::Pointer && v->is_literal())) {
+        /* Real data slot. Append it to the current instance's run in ``slots``;
+           the byte offset is assigned later by the layout pass in
+           jitc_var_call().
+
+           The pointer case is restricted to *literal* pointers (base-pointer
+           handles created by jit_var_pointer(), whose address is the literal).
+           A pointer-typed variable with a computing kind -- e.g. per-lane page
+           pointers gathered from a paged-array pointer table -- must instead
+           be treated like any other symbolic computation: capturing it as a
+           data slot here *and* emitting its computation in the function body
+           produced two definitions of the same LLVM register, and the whole
+           kernel failed to parse ("multiple definition of local value"). */
         call->slots.push_back({ WeakRef(index, v->counter), 0,
                                 CallData::SizeBucket(v) });
 
