@@ -107,6 +107,20 @@ bool jitc_llvm_init() {
     LLVMInitializeDrJitDisassembler();
 
     jitc_llvm_target_triple = LLVMGetDefaultTargetTriple();
+#if defined(_WIN32)
+    /* Emit ELF objects on Windows. A COFF object keeps each floating point
+       constant in a COMDAT section under an external symbol ("__real@...").
+       The RuntimeDyld layer that the LLVM C API creates for ORCv2 does not
+       claim such symbols, and LLVM then resolves names that its symbol table
+       never held: a read and a write past the table, and now and then a
+       "Failed to materialize symbols" error. ELF constants are local. */
+    {
+        static char triple_elf[128];
+        snprintf(triple_elf, sizeof(triple_elf), "%s-elf", jitc_llvm_target_triple);
+        LLVMDisposeMessage(jitc_llvm_target_triple);
+        jitc_llvm_target_triple = triple_elf;
+    }
+#endif
     jitc_llvm_target_cpu = LLVMGetHostCPUName();
     jitc_llvm_target_features = LLVMGetHostCPUFeatures();
     jitc_llvm_context = LLVMGetGlobalContext();
@@ -221,7 +235,9 @@ void jitc_llvm_shutdown() {
     jitc_llvm_orcv2_shutdown();
     jitc_llvm_mcjit_shutdown();
 
+#if !defined(_WIN32) // a static buffer there
     LLVMDisposeMessage(jitc_llvm_target_triple);
+#endif
     LLVMDisposeMessage(jitc_llvm_target_cpu);
     LLVMDisposeMessage(jitc_llvm_target_features);
     if (jitc_llvm_disasm_ctx) {
